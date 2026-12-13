@@ -1,26 +1,16 @@
-//! PNG renderer for QrMatrix using libpng.
+//! PNG renderer for QrMatrix using pure-Zig `z-png` (zero C dependencies).
 //!
-//! Invokes the isolated C wrapper zqr_png_write to safely generate valid PNG
-//! images without exposing setjmp / longjmp to the Zig runtime.
 //! Supports classic square rendering and smooth blob dots + concentric circle finders with 2x2 supersampling AA.
 
 const std = @import("std");
 const build_options = @import("build_options");
+const zpng = @import("zpng");
 const types = @import("types.zig");
 const QrMatrix = types.QrMatrix;
 const render_svg = @import("render_svg.zig");
 pub const RenderOptions = render_svg.RenderOptions;
 pub const Shape = render_svg.Shape;
 const isFinderModule = render_svg.isFinderModule;
-
-extern "c" fn zqr_png_write(
-    rgba_pixels: [*]const u8,
-    width: c_int,
-    height: c_int,
-    out_buf: [*]u8,
-    out_len: usize,
-    out_written: *usize,
-) c_int;
 
 /// Calculates an absolute upper-bound byte size for the compressed PNG file.
 pub fn calcPngMaxBound(matrix_size: usize, opts: RenderOptions) usize {
@@ -267,33 +257,19 @@ pub fn renderPng(allocator: std.mem.Allocator, matrix: QrMatrix, opts: RenderOpt
 
     rasterizeRgba(matrix, opts, rgba);
 
-    const max_bound = calcPngMaxBound(matrix.size, opts);
-    const png_buf = try allocator.alloc(u8, max_bound);
-    errdefer allocator.free(png_buf);
-
-    var written: usize = 0;
-    const rc = zqr_png_write(
-        rgba.ptr,
-        @intCast(dim),
-        @intCast(dim),
-        png_buf.ptr,
-        max_bound,
-        &written,
-    );
-
-    if (rc != 0) {
-        // errdefer frees png_buf; do not free explicitly (would double-free).
-        return switch (rc) {
-            -6 => error.BufferTooSmall,
-            -7 => error.NullPointer,
-            else => error.PngEncodeFailed,
-        };
-    }
-
-    if (written < png_buf.len) {
-        return allocator.realloc(png_buf, written) catch png_buf[0..written];
-    }
-    return png_buf;
+    return zpng.encode(allocator, .{
+        .width = @intCast(dim),
+        .height = @intCast(dim),
+        .color_type = .rgba,
+        .bit_depth = 8,
+        .pixels = rgba,
+    }, .{
+        .compression = .default,
+        .filter = .auto,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.PngEncodeFailed,
+    };
 }
 
 /// Renders a QrMatrix into a caller-supplied buffer `out_buf`.
@@ -306,36 +282,12 @@ pub fn renderPngBuffer(
 ) RenderError!usize {
     if (!build_options.enable_png) return error.Unsupported;
 
-    const qz: usize = opts.quiet_zone;
-    const scale: usize = if (opts.scale == 0) 1 else opts.scale;
-    const dim: usize = (@as(usize, matrix.size) + 2 * qz) * scale;
-    if (dim == 0 or dim > 32767) return error.InvalidDimensions;
+    const encoded = try renderPng(allocator, matrix, opts);
+    defer allocator.free(encoded);
 
-    const raw_len = dim * dim * 4;
-    const rgba = try allocator.alloc(u8, raw_len);
-    defer allocator.free(rgba);
-
-    rasterizeRgba(matrix, opts, rgba);
-
-    var written: usize = 0;
-    const rc = zqr_png_write(
-        rgba.ptr,
-        @intCast(dim),
-        @intCast(dim),
-        out_buf.ptr,
-        out_buf.len,
-        &written,
-    );
-
-    if (rc != 0) {
-        return switch (rc) {
-            -6 => error.BufferTooSmall,
-            -7 => error.NullPointer,
-            else => error.PngEncodeFailed,
-        };
-    }
-
-    return written;
+    if (encoded.len > out_buf.len) return error.BufferTooSmall;
+    @memcpy(out_buf[0..encoded.len], encoded);
+    return encoded.len;
 }
 
 // ---- Unit Tests ----

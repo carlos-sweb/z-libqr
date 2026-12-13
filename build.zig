@@ -11,7 +11,7 @@ const tiers = [_][]const u8{ "t1", "t2", "t3" };
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const enable_png = b.option(bool, "enable-png", "Enable PNG rendering via libpng (default: true)") orelse true;
+    const enable_png = b.option(bool, "enable-png", "Enable pure-Zig PNG rendering via z-png (default: true)") orelse true;
     const Linkage = enum { both, static, dynamic };
     const linkage = b.option(Linkage, "linkage", "Library linkage to install: both (default), static, or dynamic") orelse .both;
 
@@ -19,25 +19,21 @@ pub fn build(b: *std.Build) void {
     options.addOption(bool, "enable_png", enable_png);
     const options_mod = options.createModule();
 
+    const zpng_dep = b.dependency("zpng", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const zpng_mod = zpng_dep.module("zpng");
+
     // Path 1: Zig source module, consumed via build.zig.zon + @import("zqr").
-    // `optimize` is intentionally left unset so that it is inherited from
-    // the consumer's compilation (same as the `zig init` 0.17 template).
     const zqr = b.addModule("zqr", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .imports = &.{
             .{ .name = "build_options", .module = options_mod },
+            .{ .name = "zpng", .module = zpng_mod },
         },
     });
-    if (enable_png) {
-        zqr.addCSourceFile(.{
-            .file = b.path("c/zqr_png_wrapper.c"),
-            .flags = &[_][]const u8{ "-std=c99", "-Wall", "-Wextra" },
-        });
-        zqr.addIncludePath(b.path("c"));
-        zqr.linkSystemLibrary("png", .{});
-        zqr.link_libc = true;
-    }
 
     const test_step = b.step("test", "Run all tests and build every library artifact");
 
@@ -54,10 +50,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "build_options", .module = options_mod },
         },
     });
-    if (enable_png) {
-        c_api_mod.linkSystemLibrary("png", .{});
-        c_api_mod.link_libc = true;
-    }
     const c_api_tests = b.addTest(.{ .root_module = c_api_mod });
     test_step.dependOn(&b.addRunArtifact(c_api_tests).step);
 
@@ -95,10 +87,6 @@ pub fn build(b: *std.Build) void {
             .pic = true,
             .strip = optimize != .debug,
         });
-        if (enable_png) {
-            c_root.linkSystemLibrary("png", .{});
-            c_root.link_libc = true;
-        }
 
         const static_lib = b.addLibrary(.{
             .name = "zqr_" ++ tier,
@@ -136,9 +124,6 @@ pub fn build(b: *std.Build) void {
         .flags = &[_][]const u8{ "-std=c99", "-Wall", "-Wextra" },
     });
     c_mod.addIncludePath(b.path("include"));
-    if (enable_png) {
-        c_mod.linkSystemLibrary("png", .{});
-    }
     for (static_libs) |lib| {
         c_mod.linkLibrary(lib);
     }
