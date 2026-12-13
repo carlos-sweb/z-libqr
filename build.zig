@@ -12,6 +12,8 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const enable_png = b.option(bool, "enable-png", "Enable PNG rendering via libpng (default: true)") orelse true;
+    const Linkage = enum { both, static, dynamic };
+    const linkage = b.option(Linkage, "linkage", "Library linkage to install: both (default), static, or dynamic") orelse .both;
 
     const options = b.addOptions();
     options.addOption(bool, "enable_png", enable_png);
@@ -91,6 +93,7 @@ pub fn build(b: *std.Build) void {
             .sanitize_c = .off,
             // Allow the static archives to be linked into shared objects.
             .pic = true,
+            .strip = optimize != .debug,
         });
         if (enable_png) {
             c_root.linkSystemLibrary("png", .{});
@@ -103,21 +106,22 @@ pub fn build(b: *std.Build) void {
             .root_module = c_root,
         });
         static_libs[i] = static_lib;
-        // The SONAME (libzqr_tN.so.<major>) is derived from `.version`;
-        // std.Build in 0.17 has no separate linker-argument API for it.
-        const dynamic_lib = b.addLibrary(.{
-            .name = "zqr_" ++ tier,
-            .linkage = .dynamic,
-            .root_module = c_root,
-            .version = zqr_version,
-        });
-
-        const install_static = b.addInstallArtifact(static_lib, .{});
-        const install_dynamic = b.addInstallArtifact(dynamic_lib, .{});
-        b.getInstallStep().dependOn(&install_static.step);
-        b.getInstallStep().dependOn(&install_dynamic.step);
-        test_step.dependOn(&install_static.step);
-        test_step.dependOn(&install_dynamic.step);
+        if (linkage == .static or linkage == .both) {
+            const install_static = b.addInstallArtifact(static_lib, .{});
+            b.getInstallStep().dependOn(&install_static.step);
+            test_step.dependOn(&install_static.step);
+        }
+        if (linkage == .dynamic or linkage == .both) {
+            const dynamic_lib = b.addLibrary(.{
+                .name = "zqr_" ++ tier,
+                .linkage = .dynamic,
+                .root_module = c_root,
+                .version = zqr_version,
+            });
+            const install_dynamic = b.addInstallArtifact(dynamic_lib, .{});
+            b.getInstallStep().dependOn(&install_dynamic.step);
+            test_step.dependOn(&install_dynamic.step);
+        }
     }
 
     // C ABI integration test: links all 3 static libraries simultaneously into one C binary,
