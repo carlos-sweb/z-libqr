@@ -579,7 +579,7 @@ pub fn cWrapper(comptime max_version: u8, comptime prefix: []const u8) type {
                 return Status.ok.code();
             }
 
-            const written = zqr.render.renderPngBuffer(std.heap.c_allocator, qr_m, ropts, buf.?[0..buf_len]) catch |err| {
+            const written = zqr.render.renderPngBuffer(std.heap.smp_allocator, qr_m, ropts, buf.?[0..buf_len]) catch |err| {
                 return switch (err) {
                     error.BufferTooSmall => Status.buffer_too_small.code(),
                     error.NullPointer => Status.null_pointer.code(),
@@ -633,7 +633,7 @@ pub fn cWrapper(comptime max_version: u8, comptime prefix: []const u8) type {
                 return Status.ok.code();
             }
 
-            const written = zqr.render.renderPngBuffer(std.heap.c_allocator, qr_m, ropts, buf.?[0..buf_len]) catch |err| {
+            const written = zqr.render.renderPngBuffer(std.heap.smp_allocator, qr_m, ropts, buf.?[0..buf_len]) catch |err| {
                 return switch (err) {
                     error.BufferTooSmall => Status.buffer_too_small.code(),
                     error.NullPointer => Status.null_pointer.code(),
